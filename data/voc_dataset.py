@@ -8,6 +8,8 @@ from PIL import Image
 from torchvision import transforms
 from torchvision.transforms import functional as TF
 
+from data.transforms import build_train_transforms, build_val_transforms
+
 
 VOC_CLASSES = [
     "aeroplane", "bicycle", "bird", "boat", "bottle",
@@ -33,7 +35,7 @@ class VOCDataset(Dataset):
     on for split == "train" and off otherwise, so val/test stay
     deterministic for fair comparison across epochs/checkpoints.
     """
-    def __init__(self, root, split="train", image_size=224, augment=None):
+    def __init__(self, root, split="train", image_size=224, augment=None, use_expand=True, use_iou_crop=True):
         self.root = Path(root)
         self.image_size = image_size
         ids_file = self.root / "ImageSets" / "Main" / f"{split}.txt"
@@ -43,9 +45,17 @@ class VOCDataset(Dataset):
 
         self.augment = (split == "train") if augment is None else augment
 
-        self.color_jitter = transforms.ColorJitter(
-            brightness=0.3, contrast=0.3, saturation=0.3, hue=0.05
+        # data/transforms.py: SSD-style expand + IoU-constrained crop +
+        # hflip + color jitter, self-tested (`python -m data.transforms`).
+        # The old inline _random_resized_crop/_random_hflip/_resize methods
+        # below are no longer called from __getitem__, but are left in
+        # place (harmless, unused) in case you want to A/B against them.
+        self.transform = (
+            build_train_transforms(image_size, use_expand=use_expand, use_iou_crop=use_iou_crop)
+            if self.augment
+            else build_val_transforms(image_size)
         )
+
         self.normalize = transforms.Normalize(
             mean=(0.485, 0.456, 0.406),
             std=(0.229, 0.224, 0.225),
@@ -146,12 +156,7 @@ class VOCDataset(Dataset):
         boxes = torch.tensor(boxes, dtype=torch.float32).reshape(-1, 4)
         labels = torch.tensor(labels, dtype=torch.long)
 
-        if self.augment:
-            image, boxes, labels = self._random_resized_crop(image, boxes, labels)
-            image, boxes = self._random_hflip(image, boxes)
-            image = self.color_jitter(image)
-
-        image, boxes = self._resize(image, boxes)
+        image, boxes, labels = self.transform(image, boxes, labels)
 
         image_t = TF.to_tensor(image)
         image_t = self.normalize(image_t)

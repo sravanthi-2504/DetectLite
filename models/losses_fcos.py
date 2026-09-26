@@ -72,6 +72,20 @@ def giou_loss(pred_dist, target_dist, px, py):
     return 1.0 - giou
 
 
+def scaled_level_ranges(image_size, base_image_size=224.0):
+    """
+    LEVEL_REGRESSION_RANGES is tuned for a 224px input. A box's pixel
+    footprint scales with image_size, so the level boundaries must scale
+    with it too, or every object gets pushed toward the wrong FPN level
+    as resolution changes (this is what silently broke the 320px run).
+    """
+    scale = image_size / base_image_size
+    return {
+        level: (lo * scale, hi * scale if hi != float("inf") else hi)
+        for level, (lo, hi) in LEVEL_REGRESSION_RANGES.items()
+    }
+
+
 def _assign_level_targets(
     pred,
     boxes,
@@ -215,6 +229,7 @@ def detection_loss(
     total_box = torch.tensor(0.0, device=device)
     total_ctr = torch.tensor(0.0, device=device)
     total_positive = 0
+    level_ranges = scaled_level_ranges(image_size)
 
     for b in range(num_images):
         boxes = targets[b]["boxes"].to(device)
@@ -222,7 +237,7 @@ def detection_loss(
 
         for level, stride in STRIDES.items():
             pred = outputs[level]
-            level_min, level_max = LEVEL_REGRESSION_RANGES[level]
+            level_min, level_max = level_ranges[level]
 
             (
                 cls_target,

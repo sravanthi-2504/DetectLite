@@ -93,6 +93,126 @@ class RandomResizedCropBox:
         return image, boxes, labels
 
 
+class RandomExpandBox:
+    """
+    Zoom OUT instead of in: place the original image on a larger blank
+    canvas at a random position, filled with the dataset mean pixel.
+
+    This is the single augmentation SSD-family papers (SSD, Pelee,
+    MobileNet-SSD) use that random-resized-crop alone can't replace --
+    it's what actually helps small-object recall, because it manufactures
+    small objects out of ordinary ones (a person that fills the frame
+    becomes a small person on a 3x canvas) rather than only ever
+    shrinking the crop toward the object.
+    """
+
+    def __init__(self, p=0.5, max_scale=4.0, mean=(123, 117, 104)):
+        self.p = p
+        self.max_scale = max_scale
+        self.mean = mean
+
+    def __call__(self, image, boxes, labels):
+        if random.random() >= self.p:
+            return image, boxes, labels
+
+        w, h = image.size
+        scale = random.uniform(1.0, self.max_scale)
+        new_w, new_h = int(w * scale), int(h * scale)
+
+        left = random.randint(0, new_w - w)
+        top = random.randint(0, new_h - h)
+
+        canvas = Image.new("RGB", (new_w, new_h), self.mean)
+        canvas.paste(image, (left, top))
+
+        if boxes.numel():
+            boxes = boxes.clone()
+            boxes[:, [0, 2]] += left
+            boxes[:, [1, 3]] += top
+
+        _assert_valid_boxes(boxes, new_w, new_h, "expand")
+        return canvas, boxes, labels
+
+
+class IoUConstrainedCropBox:
+    """
+    SSD-style "sample a patch, but only keep it if it overlaps at least
+    one object by a minimum IoU" crop. Plain random-resized-crop (what
+    you had before) accepts *any* crop that survives the box-size filter,
+    including near-empty ones with no real object in frame -- those
+    wasted training steps. This guarantees every kept crop is trained
+    against a real object.
+    """
+
+    def __init__(self, min_ious=(0.1, 0.3, 0.5, 0.7, 0.9, None), tries=50, min_box_size=4):
+        self.min_ious = min_ious
+        self.tries = tries
+        self.min_box_size = min_box_size
+
+    @staticmethod
+    def _iou(crop, boxes):
+        cx1, cy1, cx2, cy2 = crop
+        lt = torch.maximum(boxes[:, :2], torch.tensor([cx1, cy1], dtype=boxes.dtype))
+        rb = torch.minimum(boxes[:, 2:], torch.tensor([cx2, cy2], dtype=boxes.dtype))
+        wh = (rb - lt).clamp(min=0)
+        inter = wh[:, 0] * wh[:, 1]
+        box_area = (boxes[:, 2] - boxes[:, 0]).clamp(min=0) * (boxes[:, 3] - boxes[:, 1]).clamp(min=0)
+        return inter / box_area.clamp(min=1e-6)  # overlap relative to the GT box, SSD-style
+
+    def __call__(self, image, boxes, labels):
+        if boxes.numel() == 0:
+            return image, boxes, labels
+
+        w, h = image.size
+        min_iou = random.choice(self.min_ious)
+        if min_iou is None:
+            return image, boxes, labels  # this trial = keep the image unmodified
+
+        for _ in range(self.tries):
+            crop_w = int(random.uniform(0.3, 1.0) * w)
+            crop_h = int(random.uniform(0.3, 1.0) * h)
+            if crop_w <= 0 or crop_h <= 0:
+                continue
+            if crop_w / crop_h < 0.5 or crop_w / crop_h > 2.0:
+                continue
+
+            x0 = random.randint(0, w - crop_w)
+            y0 = random.randint(0, h - crop_h)
+            crop = (x0, y0, x0 + crop_w, y0 + crop_h)
+
+            ious = self._iou(crop, boxes)
+            if float(ious.max()) < min_iou:
+                continue
+
+            centers_x = (boxes[:, 0] + boxes[:, 2]) / 2.0
+            centers_y = (boxes[:, 1] + boxes[:, 3]) / 2.0
+            keep = (
+                (centers_x >= x0) & (centers_x <= x0 + crop_w)
+                & (centers_y >= y0) & (centers_y <= y0 + crop_h)
+            )
+            if keep.sum() == 0:
+                continue
+
+            new_boxes = boxes.clone()
+            new_boxes[:, [0, 2]] = (new_boxes[:, [0, 2]] - x0).clamp(0, crop_w)
+            new_boxes[:, [1, 3]] = (new_boxes[:, [1, 3]] - y0).clamp(0, crop_h)
+
+            size_ok = (
+                (new_boxes[:, 2] - new_boxes[:, 0] > self.min_box_size)
+                & (new_boxes[:, 3] - new_boxes[:, 1] > self.min_box_size)
+            )
+            keep = keep & size_ok
+            if keep.sum() == 0:
+                continue
+
+            cropped = image.crop((int(x0), int(y0), int(x0 + crop_w), int(y0 + crop_h)))
+            kept_boxes = new_boxes[keep]
+            _assert_valid_boxes(kept_boxes, crop_w, crop_h, "iou_crop")
+            return cropped, kept_boxes, labels[keep]
+
+        return image, boxes, labels
+
+
 class RandomHorizontalFlipBox:
     def __init__(self, p=0.5):
         self.p = p
@@ -162,18 +282,26 @@ class Compose:
         return image, boxes, labels
 
 
-def build_train_transforms(image_size=320):
-    """Random-resized-crop -> hflip -> color jitter -> resize to
-    `image_size`. Operates on the original-resolution PIL image; the
-    caller still applies ToTensor()/Normalize() itself."""
-    return Compose(
-        [
-            RandomResizedCropBox(),
-            RandomHorizontalFlipBox(),
-            ColorJitterBox(),
-            ResizeBox(image_size),
-        ]
-    )
+def build_train_transforms(image_size=320, use_expand=True, use_iou_crop=True):
+    """
+    expand -> IoU-constrained crop (or plain random-resized-crop) -> hflip
+    -> color jitter -> resize to `image_size`. Operates on the
+    original-resolution PIL image; the caller still applies
+    ToTensor()/Normalize() itself.
+
+    `use_expand` / `use_iou_crop` default on -- this is the SSD-family
+    augmentation recipe (expand for small-object recall, IoU-constrained
+    crop so every training patch contains a real object), on top of what
+    the original pipeline already had (plain crop / hflip / jitter).
+    """
+    steps = []
+    if use_expand:
+        steps.append(RandomExpandBox())
+    steps.append(IoUConstrainedCropBox() if use_iou_crop else RandomResizedCropBox())
+    steps.append(RandomHorizontalFlipBox())
+    steps.append(ColorJitterBox())
+    steps.append(ResizeBox(image_size))
+    return Compose(steps)
 
 
 def build_val_transforms(image_size=320):

@@ -35,7 +35,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import ConcatDataset, DataLoader
 from tqdm import tqdm
 
 from data import VOCDataset, collate_fn
@@ -180,7 +180,12 @@ def compute_map_range(model, loader, device, iou_thresholds=(0.5, 0.6, 0.7, 0.8,
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--data", required=True, help="VOC root directory")
+    p.add_argument("--data", required=True, help="VOC root directory (used for both train and --val-split)")
+    p.add_argument("--extra-train-data", nargs="*", default=[],
+                    help="Additional 'root:split' pairs concatenated into the TRAINING set only "
+                         "(e.g. datasets/VOCdevkit/VOC2007:trainval for the standard 07+12 protocol). "
+                         "--val-split is always read from --data, never from these, so validation "
+                         "stays on the same held-out set your earlier checkpoints were scored on.")
     p.add_argument("--image-size", type=int, default=320)
     p.add_argument("--epochs", type=int, default=25)
     p.add_argument("--batch-size", type=int, default=4)
@@ -222,7 +227,20 @@ def main():
     )
     print("Device:", device)
 
-    train_ds = VOCDataset(args.data, split="train", image_size=args.image_size, augment=True)
+    train_datasets = [VOCDataset(args.data, split="train", image_size=args.image_size, augment=True)]
+    print(f"Train images from {args.data} (train): {len(train_datasets[0])}")
+
+    for pair in args.extra_train_data:
+        if ":" not in pair:
+            raise ValueError(f"--extra-train-data entries must be 'root:split', got: {pair!r}")
+        extra_root, extra_split = pair.rsplit(":", 1)
+        extra_ds = VOCDataset(extra_root, split=extra_split, image_size=args.image_size, augment=True)
+        print(f"Train images from {extra_root} ({extra_split}): {len(extra_ds)}")
+        train_datasets.append(extra_ds)
+
+    train_ds = ConcatDataset(train_datasets) if len(train_datasets) > 1 else train_datasets[0]
+    print(f"Total training images: {len(train_ds)}")
+
     train_loader = DataLoader(
         train_ds, batch_size=args.batch_size, shuffle=True,
         num_workers=args.workers, collate_fn=collate_fn,
