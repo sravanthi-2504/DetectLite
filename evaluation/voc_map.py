@@ -35,6 +35,7 @@ def compute_map(
     score_threshold=0.05,
     num_classes=20,
     verbose=False,
+    image_size=None,
 ):
     """
     Compute VOC-style mAP for a model on a given dataloader.
@@ -57,7 +58,7 @@ def compute_map(
         images = images.to(device)
         outputs = model(images)
         boxes, scores, labels = decode_predictions(
-            outputs, score_threshold=score_threshold
+            outputs, score_threshold=score_threshold, image_size=image_size
         )
         for i, t in enumerate(targets):
             image_id = t["image_id"]
@@ -116,22 +117,43 @@ def main():
     p.add_argument("--split", default="val")
     p.add_argument("--score-threshold", type=float, default=0.05)
     p.add_argument("--iou-threshold", type=float, default=0.5)
+    p.add_argument("--image-size", type=int, default=None,
+                   help="Image resolution for evaluation. If not specified, inferred from checkpoint args or defaults to 224.")
+    p.add_argument("--use-ema", action="store_true", default=True,
+                   help="Use EMA weights from checkpoint if available (default: True)")
+    p.add_argument("--no-ema", dest="use_ema", action="store_false",
+                   help="Force using raw (non-EMA) model weights")
     args = p.parse_args()
 
     device = torch.device("mps" if torch.backends.mps.is_available()
                           else "cuda" if torch.cuda.is_available() else "cpu")
-    ds = VOCDataset(args.data, split=args.split, image_size=224)
+    ckpt = torch.load(args.checkpoint, map_location=device)
+
+    # Resolve image size
+    image_size = args.image_size
+    if image_size is None:
+        image_size = ckpt.get("args", {}).get("image_size", 224) if isinstance(ckpt, dict) else 224
+    print(f"Evaluation image size: {image_size}x{image_size}")
+
+    ds = VOCDataset(args.data, split=args.split, image_size=image_size)
     loader = DataLoader(ds, batch_size=1, shuffle=False, num_workers=0,
                         collate_fn=collate_fn)
     model = MobileViTDetector(num_classes=20).to(device).eval()
-    ckpt = torch.load(args.checkpoint, map_location=device)
-    model.load_state_dict(ckpt["model"])
 
-    mAP, _ = compute_map(
+    if args.use_ema and isinstance(ckpt, dict) and ckpt.get("model_ema") is not None:
+        print("Loading Model EMA weights from checkpoint.")
+        model.load_state_dict(ckpt["model_ema"])
+    else:
+        print("Loading raw model weights from checkpoint.")
+        state = ckpt["model"] if (isinstance(ckpt, dict) and "model" in ckpt) else ckpt
+        model.load_state_dict(state)
+
+    mAP, per_class = compute_map(
         model, loader, device,
         iou_threshold=args.iou_threshold,
         score_threshold=args.score_threshold,
         verbose=True,
+        image_size=image_size,
     )
     print(f"mAP@{args.iou_threshold:.2f}: {mAP:.4f}")
 

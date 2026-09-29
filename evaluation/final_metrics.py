@@ -173,6 +173,24 @@ def main():
         type=float,
         default=0.05
     )
+    parser.add_argument(
+        "--image-size",
+        type=int,
+        default=None,
+        help="Image resolution for evaluation. If not specified, inferred from checkpoint or defaults to 224."
+    )
+    parser.add_argument(
+        "--use-ema",
+        action="store_true",
+        default=True,
+        help="Use EMA weights from checkpoint if available (default: True)"
+    )
+    parser.add_argument(
+        "--no-ema",
+        dest="use_ema",
+        action="store_false",
+        help="Force using raw (non-EMA) model weights"
+    )
 
     args = parser.parse_args()
 
@@ -186,10 +204,20 @@ def main():
 
     print(f"Device: {device}")
 
+    checkpoint = torch.load(
+        args.checkpoint,
+        map_location=device
+    )
+
+    image_size = args.image_size
+    if image_size is None:
+        image_size = checkpoint.get("args", {}).get("image_size", 224) if isinstance(checkpoint, dict) else 224
+    print(f"Evaluation image size: {image_size}x{image_size}")
+
     dataset = VOCDataset(
         args.data,
         split=args.split,
-        image_size=224
+        image_size=image_size
     )
 
     loader = DataLoader(
@@ -204,14 +232,13 @@ def main():
         num_classes=20
     ).to(device).eval()
 
-    checkpoint = torch.load(
-        args.checkpoint,
-        map_location=device
-    )
-
-    model.load_state_dict(
-        checkpoint["model"]
-    )
+    if args.use_ema and isinstance(checkpoint, dict) and checkpoint.get("model_ema") is not None:
+        print("Loading Model EMA weights from checkpoint.")
+        model.load_state_dict(checkpoint["model_ema"])
+    else:
+        print("Loading raw model weights from checkpoint.")
+        state = checkpoint["model"] if (isinstance(checkpoint, dict) and "model" in checkpoint) else checkpoint
+        model.load_state_dict(state)
 
     detections = defaultdict(list)
     gt = defaultdict(lambda: defaultdict(list))
@@ -227,7 +254,8 @@ def main():
 
             boxes, scores, labels = decode_predictions(
                 outputs,
-                score_threshold=args.score_threshold
+                score_threshold=args.score_threshold,
+                image_size=image_size,
             )
 
             for i, target in enumerate(targets):

@@ -148,7 +148,7 @@ def _map_at_iou(detections, gt, iou_threshold, num_classes=20):
 
 @torch.no_grad()
 def compute_map_range(model, loader, device, iou_thresholds=(0.5, 0.6, 0.7, 0.8, 0.9),
-                       score_threshold=0.05, num_classes=20):
+                       score_threshold=0.05, num_classes=20, image_size=None):
     """One detection pass over `loader`, mAP reported at every IoU in
     `iou_thresholds`. Returns (map_at_first_threshold, map_averaged)."""
     was_training = model.training
@@ -160,7 +160,9 @@ def compute_map_range(model, loader, device, iou_thresholds=(0.5, 0.6, 0.7, 0.8,
     for images, targets in loader:
         images = images.to(device)
         outputs = model(images)
-        boxes, scores, labels = decode_predictions(outputs, score_threshold=score_threshold)
+        boxes, scores, labels = decode_predictions(
+            outputs, score_threshold=score_threshold, image_size=image_size
+        )
         for i, t in enumerate(targets):
             image_id = t["image_id"]
             for b, l in zip(t["boxes"], t["labels"]):
@@ -347,6 +349,7 @@ def main():
             eval_model = ema_wrapper.ema if ema_wrapper is not None else model
             val_map50, val_map_range = compute_map_range(
                 eval_model, val_loader, device, iou_thresholds=args.val_iou_thresholds,
+                image_size=args.image_size,
             )
             tag = "EMA" if ema_wrapper is not None else "raw"
             log_line += (

@@ -7,9 +7,10 @@ def decode_predictions(
     score_threshold=0.05,
     nms_iou=0.5,
     topk=300,
+    image_size=None,
 ):
     """
-    Decode V3 anchor-free predictions.
+    Decode anchor-free predictions dynamically for any input resolution.
 
     The model predicts l/t/r/b distances normalized by
     the corresponding FPN stride.
@@ -22,7 +23,7 @@ def decode_predictions(
 
         class_probability * centerness
 
-    This matches the V3 training formulation.
+    Coordinate clamping dynamically respects image_size (or feature_h * stride).
     """
 
     strides = {
@@ -62,6 +63,14 @@ def decode_predictions(
         bsz, num_classes, h, w = (
             cls.shape
         )
+
+        if image_size is not None:
+            if isinstance(image_size, (int, float)):
+                img_h, img_w = float(image_size), float(image_size)
+            else:
+                img_h, img_w = float(image_size[0]), float(image_size[1])
+        else:
+            img_h, img_w = float(h * stride), float(w * stride)
 
         yy, xx = torch.meshgrid(
             torch.arange(
@@ -185,22 +194,22 @@ def decode_predictions(
             bottom = distances[:, 3]
 
             # --------------------------------------------------
-            # Decode xyxy
+            # Decode xyxy dynamically respecting image bounds
             # --------------------------------------------------
+
+            x1 = (point_x - left).clamp(min=0.0, max=img_w)
+            y1 = (point_y - top).clamp(min=0.0, max=img_h)
+            x2 = (point_x + right).clamp(min=0.0, max=img_w)
+            y2 = (point_y + bottom).clamp(min=0.0, max=img_h)
 
             decoded = torch.stack(
                 [
-                    point_x - left,
-                    point_y - top,
-                    point_x + right,
-                    point_y + bottom,
+                    x1,
+                    y1,
+                    x2,
+                    y2,
                 ],
                 dim=1,
-            )
-
-            decoded = decoded.clamp(
-                min=0.0,
-                max=224.0,
             )
 
             current_scores = (
