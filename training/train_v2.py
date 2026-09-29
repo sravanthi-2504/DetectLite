@@ -258,7 +258,7 @@ def main():
     if args.val_split:
         val_ds = VOCDataset(args.data, split=args.val_split, image_size=args.image_size, augment=False)
         val_loader = DataLoader(
-            val_ds, batch_size=1, shuffle=False,
+            val_ds, batch_size=max(args.batch_size * 2, 8), shuffle=False,
             num_workers=args.workers, collate_fn=collate_fn,
         )
 
