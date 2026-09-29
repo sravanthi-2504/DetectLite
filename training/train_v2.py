@@ -222,6 +222,14 @@ def main():
                     help="Max grad norm; 0 disables clipping")
     p.add_argument("--ema-decay", type=float, default=0.9995,
                     help="0 disables EMA")
+    p.add_argument("--neck", choices=["fpn", "bifpn", "pafpn", "p2_bifpn"], default="fpn",
+                    help="Neck architecture: fpn (baseline), bifpn, pafpn, or p2_bifpn")
+    p.add_argument("--head-type", choices=["unshared", "shared"], default="unshared",
+                    help="Head architecture: unshared (baseline) or shared (efficient)")
+    p.add_argument("--neck-channels", type=int, default=96,
+                    help="Neck/head feature channels (default: 96)")
+    p.add_argument("--use-dw-head", action="store_true", default=False,
+                    help="Use depthwise-separable convs in head")
     p.add_argument("--init-from", default=None,
                     help="Path to checkpoint to initialize model weights from (e.g. for warm-starting higher resolution)")
     p.add_argument("--resume", default=None,
@@ -267,6 +275,10 @@ def main():
         pretrained_backbone=args.pretrained_backbone,
         drop_rate=args.drop_rate,
         drop_path_rate=args.drop_path_rate,
+        neck=args.neck,
+        head_type=args.head_type,
+        neck_channels=args.neck_channels,
+        use_dw_head=args.use_dw_head,
     ).to(device)
 
     if args.init_from:

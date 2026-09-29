@@ -136,9 +136,22 @@ def main():
     print(f"Evaluation image size: {image_size}x{image_size}")
 
     ds = VOCDataset(args.data, split=args.split, image_size=image_size)
-    loader = DataLoader(ds, batch_size=1, shuffle=False, num_workers=0,
+    loader = DataLoader(ds, batch_size=8, shuffle=False, num_workers=0,
                         collate_fn=collate_fn)
-    model = MobileViTDetector(num_classes=20).to(device).eval()
+
+    model_args = ckpt.get("args", {}) if isinstance(ckpt, dict) else {}
+    neck = model_args.get("neck", "fpn")
+    head_type = model_args.get("head_type", "unshared")
+    neck_channels = model_args.get("neck_channels", 96)
+    use_dw_head = model_args.get("use_dw_head", False)
+
+    model = MobileViTDetector(
+        num_classes=20,
+        neck=neck,
+        head_type=head_type,
+        neck_channels=neck_channels,
+        use_dw_head=use_dw_head,
+    ).to(device).eval()
 
     if args.use_ema and isinstance(ckpt, dict) and ckpt.get("model_ema") is not None:
         print("Loading Model EMA weights from checkpoint.")

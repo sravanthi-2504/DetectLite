@@ -222,14 +222,24 @@ def main():
 
     loader = DataLoader(
         dataset,
-        batch_size=1,
+        batch_size=8,
         shuffle=False,
         num_workers=0,
         collate_fn=collate_fn
     )
 
+    model_args = checkpoint.get("args", {}) if isinstance(checkpoint, dict) else {}
+    neck = model_args.get("neck", "fpn")
+    head_type = model_args.get("head_type", "unshared")
+    neck_channels = model_args.get("neck_channels", 96)
+    use_dw_head = model_args.get("use_dw_head", False)
+
     model = MobileViTDetector(
-        num_classes=20
+        num_classes=20,
+        neck=neck,
+        head_type=head_type,
+        neck_channels=neck_channels,
+        use_dw_head=use_dw_head,
     ).to(device).eval()
 
     if args.use_ema and isinstance(checkpoint, dict) and checkpoint.get("model_ema") is not None:
