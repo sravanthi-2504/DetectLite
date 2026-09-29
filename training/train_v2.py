@@ -216,6 +216,8 @@ def main():
 
     p.add_argument("--box-weight", type=float, default=2.0,
                     help="Passed to models.losses_fcos.detection_loss")
+    p.add_argument("--box-loss-type", choices=["giou", "ciou", "diou"], default="giou",
+                    help="Box regression loss formulation (default: giou)")
     p.add_argument("--grad-clip", type=float, default=5.0,
                     help="Max grad norm; 0 disables clipping")
     p.add_argument("--ema-decay", type=float, default=0.9995,
@@ -347,7 +349,9 @@ def main():
             images = images.to(device)
             optimizer.zero_grad(set_to_none=True)
             outputs = model(images)
-            loss = detection_loss(outputs, targets, image_size=args.image_size, box_weight=args.box_weight)
+            loss = detection_loss(
+                outputs, targets, image_size=args.image_size, box_weight=args.box_weight, box_loss_type=args.box_loss_type
+            )
 
             if not torch.isfinite(loss):
                 raise RuntimeError(f"Non-finite loss at epoch {epoch + 1}: {float(loss.detach())}")

@@ -1,3 +1,4 @@
+import math
 import torch
 import torch.nn.functional as F
 
@@ -33,10 +34,6 @@ def sigmoid_focal_loss(logits, targets, alpha=0.25, gamma=2.0):
 def giou_loss(pred_dist, target_dist, px, py):
     """
     Generalized IoU loss for anchor-free l/t/r/b distances.
-
-    pred_dist / target_dist: (N, 4) distances in the *same* units as
-    px, py (here: feature-map cell units -- caller is responsible for
-    keeping the two consistent).
     """
     pred_l, pred_t, pred_r, pred_b = pred_dist.unbind(dim=1)
     tgt_l, tgt_t, tgt_r, tgt_b = target_dist.unbind(dim=1)
@@ -70,6 +67,104 @@ def giou_loss(pred_dist, target_dist, px, py):
 
     giou = iou - (enclosing_area - union) / enclosing_area.clamp(min=1e-8)
     return 1.0 - giou
+
+
+def diou_loss(pred_dist, target_dist, px, py):
+    """Distance-IoU loss (Zheng et al.): penalizes center point distance."""
+    pred_l, pred_t, pred_r, pred_b = pred_dist.unbind(dim=1)
+    tgt_l, tgt_t, tgt_r, tgt_b = target_dist.unbind(dim=1)
+
+    pred_x1, pred_y1 = px - pred_l, py - pred_t
+    pred_x2, pred_y2 = px + pred_r, py + pred_b
+
+    tgt_x1, tgt_y1 = px - tgt_l, py - tgt_t
+    tgt_x2, tgt_y2 = px + tgt_r, py + tgt_b
+
+    inter_x1 = torch.maximum(pred_x1, tgt_x1)
+    inter_y1 = torch.maximum(pred_y1, tgt_y1)
+    inter_x2 = torch.minimum(pred_x2, tgt_x2)
+    inter_y2 = torch.minimum(pred_y2, tgt_y2)
+
+    inter_w = (inter_x2 - inter_x1).clamp(min=0)
+    inter_h = (inter_y2 - inter_y1).clamp(min=0)
+    intersection = inter_w * inter_h
+
+    pred_w = (pred_x2 - pred_x1).clamp(min=0)
+    pred_h = (pred_y2 - pred_y1).clamp(min=0)
+    tgt_w = (tgt_x2 - tgt_x1).clamp(min=0)
+    tgt_h = (tgt_y2 - tgt_y1).clamp(min=0)
+
+    union = pred_w * pred_h + tgt_w * tgt_h - intersection
+    iou = intersection / union.clamp(min=1e-8)
+
+    # Centers
+    pred_cx = (pred_x1 + pred_x2) / 2.0
+    pred_cy = (pred_y1 + pred_y2) / 2.0
+    tgt_cx = (tgt_x1 + tgt_x2) / 2.0
+    tgt_cy = (tgt_y1 + tgt_y2) / 2.0
+    rho2 = (pred_cx - tgt_cx) ** 2 + (pred_cy - tgt_cy) ** 2
+
+    # Smallest enclosing box diagonal
+    enc_x1 = torch.minimum(pred_x1, tgt_x1)
+    enc_y1 = torch.minimum(pred_y1, tgt_y1)
+    enc_x2 = torch.maximum(pred_x2, tgt_x2)
+    enc_y2 = torch.maximum(pred_y2, tgt_y2)
+    c2 = (enc_x2 - enc_x1) ** 2 + (enc_y2 - enc_y1) ** 2
+
+    diou = iou - rho2 / c2.clamp(min=1e-8)
+    return 1.0 - diou
+
+
+def ciou_loss(pred_dist, target_dist, px, py):
+    """Complete-IoU loss (Zheng et al.): penalizes overlap, center distance, and aspect ratio."""
+    pred_l, pred_t, pred_r, pred_b = pred_dist.unbind(dim=1)
+    tgt_l, tgt_t, tgt_r, tgt_b = target_dist.unbind(dim=1)
+
+    pred_x1, pred_y1 = px - pred_l, py - pred_t
+    pred_x2, pred_y2 = px + pred_r, py + pred_b
+
+    tgt_x1, tgt_y1 = px - tgt_l, py - tgt_t
+    tgt_x2, tgt_y2 = px + tgt_r, py + tgt_b
+
+    inter_x1 = torch.maximum(pred_x1, tgt_x1)
+    inter_y1 = torch.maximum(pred_y1, tgt_y1)
+    inter_x2 = torch.minimum(pred_x2, tgt_x2)
+    inter_y2 = torch.minimum(pred_y2, tgt_y2)
+
+    inter_w = (inter_x2 - inter_x1).clamp(min=0)
+    inter_h = (inter_y2 - inter_y1).clamp(min=0)
+    intersection = inter_w * inter_h
+
+    pred_w = (pred_x2 - pred_x1).clamp(min=1e-4)
+    pred_h = (pred_y2 - pred_y1).clamp(min=1e-4)
+    tgt_w = (tgt_x2 - tgt_x1).clamp(min=1e-4)
+    tgt_h = (tgt_y2 - tgt_y1).clamp(min=1e-4)
+
+    union = pred_w * pred_h + tgt_w * tgt_h - intersection
+    iou = intersection / union.clamp(min=1e-8)
+
+    # Centers
+    pred_cx = (pred_x1 + pred_x2) / 2.0
+    pred_cy = (pred_y1 + pred_y2) / 2.0
+    tgt_cx = (tgt_x1 + tgt_x2) / 2.0
+    tgt_cy = (tgt_y1 + tgt_y2) / 2.0
+    rho2 = (pred_cx - tgt_cx) ** 2 + (pred_cy - tgt_cy) ** 2
+
+    # Smallest enclosing box diagonal
+    enc_x1 = torch.minimum(pred_x1, tgt_x1)
+    enc_y1 = torch.minimum(pred_y1, tgt_y1)
+    enc_x2 = torch.maximum(pred_x2, tgt_x2)
+    enc_y2 = torch.maximum(pred_y2, tgt_y2)
+    c2 = (enc_x2 - enc_x1) ** 2 + (enc_y2 - enc_y1) ** 2
+
+    # Aspect ratio consistency
+    atan_diff = torch.atan(tgt_w / tgt_h) - torch.atan(pred_w / pred_h)
+    v = (4.0 / (math.pi ** 2)) * (atan_diff ** 2)
+    with torch.no_grad():
+        alpha = v / ((1.0 - iou) + v).clamp(min=1e-8)
+
+    ciou = iou - (rho2 / c2.clamp(min=1e-8) + alpha * v)
+    return 1.0 - ciou
 
 
 def scaled_level_ranges(image_size, base_image_size=224.0):
@@ -199,6 +294,7 @@ def detection_loss(
     center_radius=1.5,
     box_weight=2.0,
     ctr_weight=0.5,
+    box_loss_type="giou",
 ):
     """
     FCOS-style anchor-free detection loss.
@@ -261,8 +357,13 @@ def detection_loss(
                 positive_px = px[positive_mask]
                 positive_py = py[positive_mask]
 
-                giou = giou_loss(pred_box, target_box, positive_px, positive_py)
-                total_box += giou.sum()
+                if box_loss_type == "ciou":
+                    reg_loss = ciou_loss(pred_box, target_box, positive_px, positive_py)
+                elif box_loss_type == "diou":
+                    reg_loss = diou_loss(pred_box, target_box, positive_px, positive_py)
+                else:
+                    reg_loss = giou_loss(pred_box, target_box, positive_px, positive_py)
+                total_box += reg_loss.sum()
 
                 pred_center = pred["center"][b, 0][positive_mask]
                 target_center = center_target[0][positive_mask]
