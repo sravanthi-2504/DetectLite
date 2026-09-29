@@ -220,6 +220,10 @@ def main():
                     help="Max grad norm; 0 disables clipping")
     p.add_argument("--ema-decay", type=float, default=0.9995,
                     help="0 disables EMA")
+    p.add_argument("--init-from", default=None,
+                    help="Path to checkpoint to initialize model weights from (e.g. for warm-starting higher resolution)")
+    p.add_argument("--resume", default=None,
+                    help="Path to checkpoint to resume full training state (model, EMA, optimizer, epoch) from")
 
     args = p.parse_args()
 
@@ -263,6 +267,12 @@ def main():
         drop_path_rate=args.drop_path_rate,
     ).to(device)
 
+    if args.init_from:
+        init_ckpt = torch.load(args.init_from, map_location=device)
+        weights = init_ckpt.get("model_ema") if (isinstance(init_ckpt, dict) and init_ckpt.get("model_ema") is not None) else (init_ckpt.get("model", init_ckpt) if isinstance(init_ckpt, dict) else init_ckpt)
+        model.load_state_dict(weights)
+        print(f"Initialized model weights from: {args.init_from}")
+
     if args.freeze_backbone_epochs > 0:
         model.freeze_backbone()
         print(f"Backbone frozen for the first {args.freeze_backbone_epochs} epoch(s).")
@@ -285,6 +295,22 @@ def main():
 
     best_map = -1.0
     epochs_since_improve = 0
+    start_epoch = 0
+
+    if args.resume:
+        resume_ckpt = torch.load(args.resume, map_location=device)
+        model.load_state_dict(resume_ckpt["model"])
+        if ema_wrapper is not None and resume_ckpt.get("model_ema") is not None:
+            ema_wrapper.ema.load_state_dict(resume_ckpt["model_ema"])
+        if "optimizer" in resume_ckpt:
+            optimizer.load_state_dict(resume_ckpt["optimizer"])
+        start_epoch = int(resume_ckpt.get("epoch", 0))
+        if "val_map_range" in resume_ckpt and resume_ckpt["val_map_range"] is not None:
+            best_map = float(resume_ckpt["val_map_range"])
+        # Fast-forward scheduler
+        for _ in range(start_epoch):
+            scheduler.step()
+        print(f"Resumed training from epoch {start_epoch} (best_map={best_map:.4f}) of {args.resume}")
 
     def save_checkpoint(path, epoch, val_map50, val_map_range):
         torch.save({
@@ -297,7 +323,12 @@ def main():
             "args": vars(args),
         }, path)
 
-    for epoch in range(args.epochs):
+    log_csv_path = out_path.with_suffix(".csv")
+    if not log_csv_path.exists() and start_epoch == 0:
+        with open(log_csv_path, "w") as f:
+            f.write("epoch,train_loss,val_map50,val_map_range,lr\n")
+
+    for epoch in range(start_epoch, args.epochs):
         if args.freeze_backbone_epochs > 0 and epoch == args.freeze_backbone_epochs:
             model.unfreeze_backbone()
             optimizer = torch.optim.AdamW(
@@ -361,6 +392,12 @@ def main():
         print(log_line)
 
         save_checkpoint(out_path, epoch + 1, val_map50, val_map_range)
+
+        with open(log_csv_path, "a") as f:
+            current_lr = optimizer.param_groups[0]["lr"]
+            v50_str = f"{val_map50:.5f}" if val_map50 is not None else ""
+            vr_str = f"{val_map_range:.5f}" if val_map_range is not None else ""
+            f.write(f"{epoch + 1},{avg_train_loss:.5f},{v50_str},{vr_str},{current_lr:.6e}\n")
 
         if run_val:
             if val_map_range > best_map:
