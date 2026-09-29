@@ -18,7 +18,14 @@ LEVEL_REGRESSION_RANGES = {
     "p5": (128.0, float("inf")),
 }
 
-STRIDES = {"p3": 8, "p4": 16, "p5": 32}
+LEVEL_REGRESSION_RANGES_P2 = {
+    "p2": (0.0, 32.0),
+    "p3": (32.0, 64.0),
+    "p4": (64.0, 128.0),
+    "p5": (128.0, float("inf")),
+}
+
+STRIDES = {"p2": 4, "p3": 8, "p4": 16, "p5": 32, "p6": 64}
 
 
 def sigmoid_focal_loss(logits, targets, alpha=0.25, gamma=2.0):
@@ -167,17 +174,16 @@ def ciou_loss(pred_dist, target_dist, px, py):
     return 1.0 - ciou
 
 
-def scaled_level_ranges(image_size, base_image_size=224.0):
+def scaled_level_ranges(image_size, base_image_size=224.0, has_p2=False):
     """
-    LEVEL_REGRESSION_RANGES is tuned for a 224px input. A box's pixel
-    footprint scales with image_size, so the level boundaries must scale
-    with it too, or every object gets pushed toward the wrong FPN level
-    as resolution changes (this is what silently broke the 320px run).
+    Scale regression ranges by input image resolution.
+    If has_p2 is True, allocates smallest objects (0 to 32px scaled) to P2.
     """
     scale = image_size / base_image_size
+    base_ranges = LEVEL_REGRESSION_RANGES_P2 if has_p2 else LEVEL_REGRESSION_RANGES
     return {
         level: (lo * scale, hi * scale if hi != float("inf") else hi)
-        for level, (lo, hi) in LEVEL_REGRESSION_RANGES.items()
+        for level, (lo, hi) in base_ranges.items()
     }
 
 
@@ -325,14 +331,17 @@ def detection_loss(
     total_box = torch.tensor(0.0, device=device)
     total_ctr = torch.tensor(0.0, device=device)
     total_positive = 0
-    level_ranges = scaled_level_ranges(image_size)
+    has_p2 = "p2" in outputs
+    level_ranges = scaled_level_ranges(image_size, has_p2=has_p2)
 
     for b in range(num_images):
         boxes = targets[b]["boxes"].to(device)
         labels = targets[b]["labels"].to(device)
 
-        for level, stride in STRIDES.items():
-            pred = outputs[level]
+        for level, pred in outputs.items():
+            if level not in STRIDES:
+                continue
+            stride = STRIDES[level]
             level_min, level_max = level_ranges[level]
 
             (

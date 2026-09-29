@@ -26,10 +26,13 @@ def decode_predictions(
     Coordinate clamping dynamically respects image_size (or feature_h * stride).
     """
 
-    strides = {
+    LEVEL_STRIDES = {
+        "p2": 4,
         "p3": 8,
         "p4": 16,
         "p5": 32,
+        "p6": 64,
+        "p7": 128,
     }
 
     batch_size = next(
@@ -48,9 +51,10 @@ def decode_predictions(
         [] for _ in range(batch_size)
     ]
 
-    for level, stride in strides.items():
-
-        pred = outputs[level]
+    for level, pred in outputs.items():
+        if level not in LEVEL_STRIDES:
+            continue
+        stride = LEVEL_STRIDES[level]
 
         cls = pred["cls"].sigmoid()
 
