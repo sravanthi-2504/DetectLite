@@ -115,9 +115,9 @@
               <div class="slider-group">
                 <div class="slider-header">
                   <label for="slider-confidence">Confidence Threshold</label>
-                  <span class="slider-value" id="val-confidence">0.22</span>
+                  <span class="slider-value" id="val-confidence">0.25</span>
                 </div>
-                <input type="range" id="slider-confidence" min="0.01" max="0.95" step="0.01" value="0.22" oninput="onConfidenceChange(this.value)">
+                <input type="range" id="slider-confidence" min="0.01" max="0.95" step="0.01" value="0.25" oninput="onConfidenceChange(this.value)">
                 <div class="slider-ticks">
                   <span>0.01 (High Recall)</span>
                   <span>0.50 (High Precision)</span>
@@ -138,9 +138,9 @@
                   <span class="slider-value" id="val-resolution">224×224</span>
                 </div>
                 <select id="select-resolution" class="custom-select" onchange="onResolutionChange(this.value)">
-                  <option value="224" selected>224 × 224 (Native V4 Resolution, 9.4ms)</option>
+                  <option value="224" selected>224 × 224 (Native V4 Resolution — Single Clean Boxes)</option>
                   <option value="320">320 × 320 (Balanced Detail, 18ms)</option>
-                  <option value="384">384 × 384 (High Small-Object Fidelity)</option>
+                  <option value="384">384 × 384 (High-Res for Distant Collages)</option>
                 </select>
               </div>
 

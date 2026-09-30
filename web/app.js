@@ -451,18 +451,6 @@ function onResolutionChange(val) {
 }
 
 function onModelChange() {
-  const modelId = document.getElementById("select-model").value;
-  const resSelect = document.getElementById("select-resolution");
-  const resVal = document.getElementById("val-resolution");
-
-  if (modelId === "v5_clean") {
-    resSelect.value = "320";
-    resVal.textContent = "320×320";
-  } else {
-    // V4 Best and Baseline default to their native 224px training resolution
-    resSelect.value = "224";
-    resVal.textContent = "224×224";
-  }
   triggerDetection();
 }
 

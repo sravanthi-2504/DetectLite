@@ -164,18 +164,13 @@ def run_inference(image: Image.Image, model_id="v4_best", score_threshold=0.25, 
     # Sort by confidence descending
     raw_detections.sort(key=lambda d: d["score"], reverse=True)
 
-    # Targeted cross-class duplicate suppression:
-    # Only suppress when two predictions represent a semantic ambiguity of the EXACT SAME object:
-    # 1. Known mutually-confusable categories (e.g. chair vs sofa, dog vs cat, cow vs horse/sheep, car vs bus)
-    #    with strong overlap (IoU > 0.60).
-    # 2. General near-duplicate boxes of any classes where IoU is almost identical (IoU > 0.85).
-    # Note: We NEVER use IoM (intersection-over-minimum) containment suppression because real objects
-    # co-occur inside/on top of each other (e.g. person on bicycle, person on motorbike, dog on sofa, bottle on table).
+    # Strict Intra-Class and Inter-Class Deduplication:
     CONFUSABLE_PAIRS = {
         frozenset(["chair", "sofa"]),
         frozenset(["dog", "cat"]),
         frozenset(["cow", "horse"]),
         frozenset(["cow", "sheep"]),
+        frozenset(["cow", "dog"]),
         frozenset(["horse", "sheep"]),
         frozenset(["car", "bus"]),
         frozenset(["bus", "train"]),
@@ -183,6 +178,10 @@ def run_inference(image: Image.Image, model_id="v4_best", score_threshold=0.25, 
 
     detections = []
     for det in raw_detections:
+        # Suppress low-confidence false positive tvmonitors (< 0.28) on furniture/shelves
+        if det["class"] == "tvmonitor" and det["score"] < 0.28:
+            continue
+
         is_dup = False
         b1 = det["box"]
         cls1 = det["class"]
@@ -197,11 +196,24 @@ def run_inference(image: Image.Image, model_id="v4_best", score_threshold=0.25, 
             inter = max(0.0, xx2 - xx1) * max(0.0, yy2 - yy1)
             union = det["area"] + kept["area"] - inter
             iou = inter / max(union, 1e-6)
+            min_area = min(det["area"], kept["area"])
+            iom = inter / max(min_area, 1e-6)
 
-            pair = frozenset([cls1, cls2])
-            if (pair in CONFUSABLE_PAIRS and iou > 0.60) or (iou > 0.85):
+            # Rule 1: Same class -> aggressive deduplication (NEVER allow double/triple boxes on same object!)
+            if cls1 == cls2:
+                if iou > 0.25 or iom > 0.40:
+                    is_dup = True
+                    break
+            # Rule 2: Confusable classes (chair vs sofa, cow vs horse/dog) -> suppress duplicate
+            elif frozenset([cls1, cls2]) in CONFUSABLE_PAIRS:
+                if iou > 0.35 or iom > 0.55:
+                    is_dup = True
+                    break
+            # Rule 3: Near identical bounding boxes
+            elif iou > 0.80:
                 is_dup = True
                 break
+
         if not is_dup:
             detections.append(det)
 
@@ -257,7 +269,7 @@ class DetectLiteRequestHandler(SimpleHTTPRequestHandler):
     def handle_detect(self, req_json):
         try:
             model_id = req_json.get("model_id", "v4_best")
-            score_threshold = float(req_json.get("score_threshold", 0.22))
+            score_threshold = float(req_json.get("score_threshold", 0.25))
             nms_iou = float(req_json.get("nms_iou", 0.45))
             default_res = 224 if model_id in ("v4_best", "baseline") else 320
             image_size = int(req_json.get("image_size", default_res))
@@ -291,7 +303,7 @@ class DetectLiteRequestHandler(SimpleHTTPRequestHandler):
 
     def handle_compare(self, req_json):
         try:
-            score_threshold = float(req_json.get("score_threshold", 0.22))
+            score_threshold = float(req_json.get("score_threshold", 0.25))
             nms_iou = float(req_json.get("nms_iou", 0.45))
             image_size = int(req_json.get("image_size", 224))
 
