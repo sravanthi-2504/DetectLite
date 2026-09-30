@@ -38,6 +38,18 @@ CLASS_COLORS = {
     "tvmonitor": (0, 100, 0),
 }
 
+CONFUSABLE_PAIRS = {
+    frozenset(["diningtable", "chair"]),
+    frozenset(["chair", "sofa"]),
+    frozenset(["dog", "cat"]),
+    frozenset(["cow", "horse"]),
+    frozenset(["cow", "sheep"]),
+    frozenset(["cow", "dog"]),
+    frozenset(["horse", "sheep"]),
+    frozenset(["car", "bus"]),
+    frozenset(["bus", "train"]),
+}
+
 
 def get_device():
     return torch.device(
@@ -49,101 +61,117 @@ def get_device():
     )
 
 
-def remove_redundant_detections(
-    boxes,
-    scores,
-    labels,
-    max_detections=6,
-):
-    if len(scores) == 0:
-        return boxes, scores, labels
+def deduplicate_detections(raw_detections):
+    """
+    Intra-class enclosure & overlap NMS deduplication.
+    Prevents double/triple boxes on the same object while correctly preserving
+    multiple distinct objects (e.g. 5 pedestrians or 4 chairs).
+    """
+    detections = []
+    for det in raw_detections:
+        # Suppress low-confidence false positive tvmonitors on furniture
+        if det["class"] == "tvmonitor" and det["score"] < 0.28:
+            continue
 
-    # Keep only the strongest prediction for each class.
-    best = {}
+        is_dup = False
+        b1 = det["box"]
+        cls1 = det["class"]
+        for kept in detections:
+            b2 = kept["box"]
+            cls2 = kept["class"]
 
-    for i in range(len(scores)):
-        label = int(labels[i])
-        score = float(scores[i])
+            xx1 = max(b1[0], b2[0])
+            yy1 = max(b1[1], b2[1])
+            xx2 = min(b1[2], b2[2])
+            yy2 = min(b1[3], b2[3])
+            inter = max(0.0, xx2 - xx1) * max(0.0, yy2 - yy1)
+            union = det["area"] + kept["area"] - inter
+            iou = inter / max(union, 1e-6)
+            min_area = min(det["area"], kept["area"])
+            iom = inter / max(min_area, 1e-6)
 
-        if label not in best or score > float(scores[best[label]]):
-            best[label] = i
+            # Rule 1: Same class -> aggressive deduplication (no double/triple boxes!)
+            if cls1 == cls2:
+                if iou > 0.25 or iom > 0.40:
+                    is_dup = True
+                    break
+            # Rule 2: Confusable classes -> suppress lower-confidence duplicate
+            elif frozenset([cls1, cls2]) in CONFUSABLE_PAIRS:
+                if iou > 0.35 or iom > 0.55:
+                    is_dup = True
+                    break
+            # Rule 3: Near identical bounding boxes
+            elif iou > 0.80:
+                is_dup = True
+                break
 
-    indices = sorted(
-        best.values(),
-        key=lambda i: float(scores[i]),
-        reverse=True
-    )
+        if not is_dup:
+            detections.append(det)
 
-    indices = indices[:max_detections]
-
-    indices = torch.tensor(
-        indices,
-        dtype=torch.long,
-        device=boxes.device
-    )
-
-    return (
-        boxes[indices],
-        scores[indices],
-        labels[indices]
-    )
+    return detections
 
 
 def main():
     p = argparse.ArgumentParser(
-        description="DetectLite object detection visualization"
+        description="DetectLite Vision Transformer Object Detector"
     )
 
-    p.add_argument("--image", required=True)
-    p.add_argument("--checkpoint", required=True)
+    p.add_argument("--image", required=True, help="Path to input image")
+    p.add_argument(
+        "--checkpoint",
+        default="checkpoints/v4_224_07plus12_best.pt",
+        help="Path to model checkpoint (.pt)"
+    )
     p.add_argument(
         "--out",
-        default="results/predictions/result.jpg"
+        default="results/predictions/result.jpg",
+        help="Path to save output visual result"
     )
     p.add_argument(
         "--threshold",
         type=float,
-        default=0.15
+        default=None,
+        help="Confidence score threshold (default: 0.26 for clean, 0.15 for all/collages)"
     )
     p.add_argument(
-        "--max-detections",
+        "--image-size",
         type=int,
-        default=6
+        default=None,
+        help="Inference resolution (default: 224 for clean, 320 for collages)"
+    )
+    p.add_argument(
+        "--preset",
+        choices=["clean", "all"],
+        default="clean",
+        help="'clean' (224px, 0.26 thresh) or 'all' (320px, 0.15 thresh for collages/small objects)"
     )
 
     args = p.parse_args()
 
+    # Preset defaults
+    if args.preset == "all":
+        threshold = args.threshold if args.threshold is not None else 0.15
+        image_size = args.image_size if args.image_size is not None else 320
+    else:
+        threshold = args.threshold if args.threshold is not None else 0.26
+        image_size = args.image_size if args.image_size is not None else 224
+
     device = get_device()
+    print(f"Device: {device}")
+    print(f"Loading checkpoint: {args.checkpoint}")
 
-    print("Device:", device)
-
-    model = MobileViTDetector(
-        num_classes=20
-    ).to(device)
-
-    checkpoint = torch.load(
-        args.checkpoint,
-        map_location=device
-    )
-
-    model.load_state_dict(
-        checkpoint["model"]
-    )
-
+    model = MobileViTDetector(num_classes=20).to(device)
+    checkpoint = torch.load(args.checkpoint, map_location=device)
+    weights = checkpoint.get("model_ema") or checkpoint.get("model", checkpoint)
+    model.load_state_dict(weights)
     model.eval()
 
-    original = Image.open(
-        args.image
-    ).convert("RGB")
-
+    original = Image.open(args.image).convert("RGB")
     original_width, original_height = original.size
 
-    resized = original.resize(
-        (224, 224)
-    )
+    resized = original.resize((image_size, image_size), Image.BILINEAR)
 
     x = transforms.ToTensor()(resized)
-
     x = transforms.Normalize(
         (0.485, 0.456, 0.406),
         (0.229, 0.224, 0.225)
@@ -160,7 +188,6 @@ def main():
         torch.cuda.synchronize()
 
     start = time.perf_counter()
-
     with torch.no_grad():
         outputs = model(x)
 
@@ -169,244 +196,103 @@ def main():
     elif device.type == "cuda":
         torch.cuda.synchronize()
 
-    inference_time = (
-        time.perf_counter() - start
-    ) * 1000
+    inference_time = (time.perf_counter() - start) * 1000
 
     boxes, scores, labels = decode_predictions(
         outputs,
-        score_threshold=args.threshold,
-        nms_iou=0.5
+        score_threshold=threshold,
+        nms_iou=0.45,
+        image_size=image_size
     )
 
     boxes = boxes[0].detach().cpu()
     scores = scores[0].detach().cpu()
     labels = labels[0].detach().cpu()
 
-    # Visualization-only filtering.
-    # The actual evaluation code is unchanged.
-    boxes, scores, labels = remove_redundant_detections(
-        boxes,
-        scores,
-        labels,
-        max_detections=args.max_detections
-    )
+    # Scale coordinates back to original image size
+    scale_x = original_width / float(image_size)
+    scale_y = original_height / float(image_size)
 
-    # Convert 224x224 coordinates back to original image size.
-    scale_x = original_width / 224.0
-    scale_y = original_height / 224.0
+    # Build raw detection list
+    raw_detections = []
+    for box, score, label in zip(boxes, scores, labels):
+        x1 = max(0.0, min(float(box[0]) * scale_x, float(original_width)))
+        y1 = max(0.0, min(float(box[1]) * scale_y, float(original_height)))
+        x2 = max(0.0, min(float(box[2]) * scale_x, float(original_width)))
+        y2 = max(0.0, min(float(box[3]) * scale_y, float(original_height)))
+        w = max(0.0, x2 - x1)
+        h = max(0.0, y2 - y1)
+        raw_detections.append({
+            "box": [round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)],
+            "score": float(score),
+            "class": VOC_CLASSES[int(label)],
+            "label": int(label),
+            "area": w * h,
+        })
 
-    if len(boxes) > 0:
-        boxes[:, 0] *= scale_x
-        boxes[:, 2] *= scale_x
-        boxes[:, 1] *= scale_y
-        boxes[:, 3] *= scale_y
+    # Sort descending by confidence
+    raw_detections.sort(key=lambda d: d["score"], reverse=True)
 
+    # Deduplicate
+    detections = deduplicate_detections(raw_detections)
+
+    # Draw visual output
     draw = ImageDraw.Draw(original)
-
     try:
-        font = ImageFont.truetype(
-            "/System/Library/Fonts/Helvetica.ttc",
-            17
-        )
+        font = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", max(14, int(original_width * 0.02)))
     except Exception:
         font = ImageFont.load_default()
 
-    try:
-        info_font = ImageFont.truetype(
-            "/System/Library/Fonts/Helvetica.ttc",
-            15
-        )
-    except Exception:
-        info_font = ImageFont.load_default()
+    line_width = max(2, round(min(original_width, original_height) / 200))
 
-    line_width = max(
-        2,
-        round(min(original_width, original_height) / 180)
-    )
+    for det in detections:
+        x1, y1, x2, y2 = det["box"]
+        cls_name = det["class"]
+        conf = det["score"]
+        color = CLASS_COLORS.get(cls_name, (0, 200, 255))
 
-    # Draw detections.
-    for box, score, label in zip(
-        boxes,
-        scores,
-        labels
-    ):
-        x1, y1, x2, y2 = box.tolist()
+        draw.rectangle((x1, y1, x2, y2), outline=color, width=line_width)
 
-        class_name = VOC_CLASSES[int(label)]
-        confidence = float(score)
+        text = f"{cls_name} {conf * 100:.1f}%"
+        text_box = draw.textbbox((0, 0), text, font=font)
+        text_w = text_box[2] - text_box[0]
+        text_h = text_box[3] - text_box[1]
+        pad_x, pad_y = 6, 4
+        lbl_w = text_w + pad_x * 2
+        lbl_h = text_h + pad_y * 2
 
-        color = CLASS_COLORS.get(
-            class_name,
-            (255, 0, 0)
-        )
-
-        # Bounding box.
-        draw.rectangle(
-            (x1, y1, x2, y2),
-            outline=color,
-            width=line_width
-        )
-
-        text = (
-            f"{class_name} "
-            f"{confidence * 100:.1f}%"
-        )
-
-        text_box = draw.textbbox(
-            (0, 0),
-            text,
-            font=font
-        )
-
-        text_width = (
-            text_box[2] - text_box[0]
-        )
-
-        text_height = (
-            text_box[3] - text_box[1]
-        )
-
-        padding_x = 6
-        padding_y = 4
-
-        label_width = (
-            text_width + padding_x * 2
-        )
-
-        label_height = (
-            text_height + padding_y * 2
-        )
-
-        # Prefer placing label above the box.
-        label_x = max(
-            0,
-            min(
-                x1,
-                original_width - label_width
-            )
-        )
-
-        label_y = y1 - label_height - 2
-
-        # If there isn't enough room above,
-        # put the label just inside the box.
-        if label_y < 0:
-            label_y = y1 + 2
+        lbl_x = max(0, min(x1, original_width - lbl_w))
+        lbl_y = y1 - lbl_h - 2
+        if lbl_y < 0:
+            lbl_y = y1 + 2
 
         draw.rounded_rectangle(
-            (
-                label_x,
-                label_y,
-                label_x + label_width,
-                label_y + label_height
-            ),
+            (lbl_x, lbl_y, lbl_x + lbl_w, lbl_y + lbl_h),
             radius=4,
             fill=color
         )
-
         draw.text(
-            (
-                label_x + padding_x,
-                label_y + padding_y - 1
-            ),
+            (lbl_x + pad_x, lbl_y + pad_y - 1),
             text,
             fill="white",
             font=font
         )
 
-    # Information panel placed in bottom-left
-    # so it does not cover the top detections.
-    info = (
-        f"DetectLite  |  "
-        f"{len(boxes)} objects  |  "
-        f"{inference_time:.2f} ms"
-    )
-
-    info_box = draw.textbbox(
-        (0, 0),
-        info,
-        font=info_font
-    )
-
-    info_width = (
-        info_box[2] - info_box[0]
-    )
-
-    info_height = (
-        info_box[3] - info_box[1]
-    )
-
-    margin = 10
-    padding = 8
-
-    info_x = margin
-    info_y = (
-        original_height
-        - info_height
-        - padding * 2
-        - margin
-    )
-
-    draw.rounded_rectangle(
-        (
-            info_x,
-            info_y,
-            info_x
-            + info_width
-            + padding * 2,
-            info_y
-            + info_height
-            + padding * 2
-        ),
-        radius=5,
-        fill=(0, 0, 0)
-    )
-
-    draw.text(
-        (
-            info_x + padding,
-            info_y + padding - 1
-        ),
-        info,
-        fill="white",
-        font=info_font
-    )
-
-    Path(args.out).parent.mkdir(
-        parents=True,
-        exist_ok=True
-    )
-
-    original.save(
-        args.out,
-        quality=95
-    )
+    # Save output
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+    original.save(args.out, quality=95)
 
     print()
-    print("Detections:", len(boxes))
-
-    for box, score, label in zip(
-        boxes,
-        scores,
-        labels
-    ):
-        print(
-            f"  {VOC_CLASSES[int(label)]}: "
-            f"{float(score) * 100:.1f}%"
-        )
-
-    print(
-        f"Inference time: "
-        f"{inference_time:.2f} ms"
-    )
-
-    print(
-        "Visualization threshold:",
-        args.threshold
-    )
-
-    print("Saved:", args.out)
+    print(f"==================================================")
+    print(f"DetectLite Detections: {len(detections)} objects found")
+    print(f"Preset: {args.preset.upper()} (resolution: {image_size}x{image_size}, threshold: {threshold})")
+    print(f"Inference latency: {inference_time:.2f} ms ({1000.0/max(inference_time,0.1):.1f} FPS)")
+    print(f"==================================================")
+    for det in detections:
+        b = det["box"]
+        print(f"  [{det['class']:<11}] {det['score']*100:5.1f}%  box: [{b[0]:.1f}, {b[1]:.1f}, {b[2]:.1f}, {b[3]:.1f}]")
+    print()
+    print(f"Visual result saved to: {args.out}")
 
 
 if __name__ == "__main__":
