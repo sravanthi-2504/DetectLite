@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DetectLite Studio — Lightweight Vision Transformer Object Detector</title>
+  <meta name="description" content="Interactive visual detection and comparative analysis studio for DetectLite: edge-oriented lightweight vision transformer object detector reaching high accuracy.">
+  
+  <!-- Modern Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
+  
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Header / Navbar -->
+    <header class="app-header">
+      <div class="header-left">
+        <div class="logo-badge">
+          <span class="logo-icon">⚡</span>
+          <div class="logo-text">
+            <span class="logo-title">DetectLite<span class="accent-dot">.</span></span>
+            <span class="logo-subtitle">Lightweight Vision Transformer Studio</span>
+          </div>
+        </div>
+        <div class="metrics-pill-group">
+          <div class="metric-pill">
+            <span class="pill-label">Verified Best</span>
+            <span class="pill-value accent-cyan">59.28% mAP</span>
+          </div>
+          <div class="metric-pill">
+            <span class="pill-label">Baseline Gain</span>
+            <span class="pill-value accent-green">+17.09%</span>
+          </div>
+          <div class="metric-pill">
+            <span class="pill-label">Params</span>
+            <span class="pill-value">3.24M</span>
+          </div>
+          <div class="metric-pill">
+            <span class="pill-label">FLOPs</span>
+            <span class="pill-value">2.29G</span>
+          </div>
+          <div class="metric-pill">
+            <span class="pill-label">Edge Latency</span>
+            <span class="pill-value accent-purple">9.4 ms (106 FPS)</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-right">
+        <nav class="nav-tabs">
+          <button class="nav-tab active" id="tab-detector" onclick="switchTab('detector')">
+            <span class="tab-icon">🎯</span> Live Detector
+          </button>
+          <button class="nav-tab" id="tab-compare" onclick="switchTab('compare')">
+            <span class="tab-icon">⚖️</span> Model Comparison
+          </button>
+          <button class="nav-tab" id="tab-benchmark" onclick="switchTab('benchmark')">
+            <span class="tab-icon">📊</span> Research Matrix
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="app-main">
+      
+      <!-- ================= SECTION 1: LIVE DETECTOR ================= -->
+      <section id="section-detector" class="tab-section active">
+        <div class="studio-layout">
+          
+          <!-- Left Control Sidebar -->
+          <aside class="controls-sidebar glass-panel">
+            <div class="panel-section">
+              <h2 class="section-title">Model Selection</h2>
+              <div class="select-wrapper">
+                <select id="select-model" class="custom-select" onchange="onModelChange()">
+                  <option value="v4_best" selected>DetectLite V4 Best (59.28% mAP — Verified)</option>
+                  <option value="v5_clean">DetectLite V5 (320px In-Training Baseline)</option>
+                  <option value="baseline">MobileViT Baseline (42.19% mAP)</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Preloaded Pascal VOC Sample Gallery -->
+            <div class="panel-section">
+              <div class="section-header-row">
+                <h2 class="section-title">Test Sample Gallery</h2>
+                <span class="badge-tag">Pascal VOC</span>
+              </div>
+              <div class="samples-grid" id="samples-gallery">
+                <!-- Dynamically populated sample thumbnail cards -->
+              </div>
+            </div>
+
+            <!-- Custom Upload Area -->
+            <div class="panel-section">
+              <h2 class="section-title">Upload Custom Image</h2>
+              <div class="drop-zone" id="drop-zone">
+                <input type="file" id="file-input" accept="image/*" class="file-input-hidden" onchange="handleFileUpload(event)">
+                <div class="drop-zone-content">
+                  <span class="upload-icon">📁</span>
+                  <span class="drop-text">Drag & drop image here</span>
+                  <span class="drop-subtext">or click to browse files</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Inference Sliders -->
+            <div class="panel-section">
+              <h2 class="section-title">Inference Controls</h2>
+              
+              <div class="slider-group">
+                <div class="slider-header">
+                  <label for="slider-confidence">Confidence Threshold</label>
+                  <span class="slider-value" id="val-confidence">0.30</span>
+                </div>
+                <input type="range" id="slider-confidence" min="0.01" max="0.95" step="0.01" value="0.30" oninput="onConfidenceChange(this.value)">
+                <div class="slider-ticks">
+                  <span>0.01 (High Recall)</span>
+                  <span>0.50 (High Precision)</span>
+                </div>
+              </div>
+
+              <div class="slider-group">
+                <div class="slider-header">
+                  <label for="slider-nms">NMS IoU Threshold</label>
+                  <span class="slider-value" id="val-nms">0.45</span>
+                </div>
+                <input type="range" id="slider-nms" min="0.10" max="0.90" step="0.05" value="0.45" oninput="onNMSChange(this.value)">
+              </div>
+
+              <div class="slider-group">
+                <div class="slider-header">
+                  <label for="select-resolution">Inference Resolution</label>
+                  <span class="slider-value" id="val-resolution">224×224</span>
+                </div>
+                <select id="select-resolution" class="custom-select" onchange="onResolutionChange(this.value)">
+                  <option value="224" selected>224 × 224 (Native V4 Resolution, 9.4ms)</option>
+                  <option value="320">320 × 320 (Balanced Detail, 18ms)</option>
+                  <option value="384">384 × 384 (High Small-Object Fidelity)</option>
+                </select>
+              </div>
+
+              <button class="btn-action primary-btn" id="btn-re-detect" onclick="triggerDetection()">
+                <span>⚡ Re-Run Detection</span>
+              </button>
+            </div>
+          </aside>
+
+          <!-- Center Stage: Interactive Image & Canvas Overlay -->
+          <div class="viewport-stage glass-panel">
+            <div class="viewport-header">
+              <div class="viewport-status">
+                <span class="status-indicator live"></span>
+                <span class="status-text" id="status-display">Ready</span>
+              </div>
+              <div class="viewport-perf" id="perf-display">
+                <span class="perf-item"><span class="perf-label">Latency:</span> <strong id="latency-val">-- ms</strong></span>
+                <span class="perf-item"><span class="perf-label">Throughput:</span> <strong id="fps-val">-- FPS</strong></span>
+                <span class="perf-item"><span class="perf-label">Detections:</span> <strong id="count-val">0</strong></span>
+              </div>
+            </div>
+
+            <div class="canvas-wrapper" id="canvas-container">
+              <div class="image-stage-inner" id="stage-inner">
+                <img id="source-image" alt="Detection Viewport" class="source-img" crossorigin="anonymous">
+                <canvas id="overlay-canvas" class="overlay-canvas"></canvas>
+              </div>
+              
+              <!-- Empty state placeholder -->
+              <div class="empty-state" id="empty-state">
+                <span class="empty-icon">🖼️</span>
+                <h3>Select a test image or upload your own</h3>
+                <p>DetectLite will detect objects with bounding boxes, confidence scores, and precise coordinates.</p>
+              </div>
+
+              <!-- Loading spinner overlay -->
+              <div class="loading-overlay" id="loading-overlay">
+                <div class="spinner"></div>
+                <span>Computing MobileViT Vision Transformer Features...</span>
+              </div>
+            </div>
+
+            <!-- Quick Filter Bar -->
+            <div class="viewport-footer">
+              <div class="class-filter-chips" id="active-class-chips">
+                <!-- Class color badges for currently detected objects -->
+              </div>
+              <div class="viewport-actions">
+                <button class="btn-action secondary-btn" id="btn-export-json" onclick="exportDetectionsJSON()">
+                  <span>📥 Export JSON</span>
+                </button>
+                <button class="btn-action secondary-btn" id="btn-toggle-labels" onclick="toggleLabels()">
+                  <span>🏷️ Toggle Tags</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Sidebar: Detected Objects & Coordinates Inspector -->
+          <aside class="inspector-sidebar glass-panel">
+            <div class="inspector-header">
+              <h2 class="section-title">Detections Inspector</h2>
+              <span class="counter-badge" id="objects-count">0 Objects</span>
+            </div>
+
+            <div class="detections-list" id="detections-list">
+              <!-- Dynamically populated list of detection cards with coordinates -->
+            </div>
+          </aside>
+
+        </div>
+      </section>
+
+      <!-- ================= SECTION 2: MODEL COMPARISON ================= -->
+      <section id="section-compare" class="tab-section">
+        <div class="compare-container">
+          <div class="compare-header glass-panel">
+            <div class="compare-title-block">
+              <h2>Side-by-Side Model Comparison</h2>
+              <p>Compare the original MobileViT baseline against our optimized DetectLite detector on identical inputs.</p>
+            </div>
+            <div class="compare-controls">
+              <button class="btn-action primary-btn" id="btn-run-compare" onclick="runComparison()">
+                <span>⚖️ Run Dual Comparison</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="dual-viewport-grid">
+            <!-- Model A: Baseline -->
+            <div class="compare-card glass-panel">
+              <div class="compare-card-header">
+                <div class="model-badge baseline-badge">Model A</div>
+                <div>
+                  <h3>MobileViT-XS Baseline</h3>
+                  <span class="stat-highlight red-stat">42.19% mAP@0.50</span> • 3.21M Params • 0.88 GFLOPs
+                </div>
+              </div>
+              <div class="compare-canvas-box" id="box-compare-a">
+                <div class="image-stage-inner">
+                  <img id="img-compare-a" class="compare-img" alt="Baseline Model Prediction">
+                  <canvas id="canvas-compare-a" class="compare-canvas"></canvas>
+                </div>
+              </div>
+              <div class="compare-stats" id="stats-compare-a">
+                <span>Detections: <strong id="cnt-compare-a">--</strong></span>
+                <span>Avg Confidence: <strong id="conf-compare-a">--</strong></span>
+              </div>
+            </div>
+
+            <!-- Model B: DetectLite V4 Best -->
+            <div class="compare-card glass-panel highlight-card">
+              <div class="compare-card-header">
+                <div class="model-badge best-badge">Model B</div>
+                <div>
+                  <h3>DetectLite V4 (Current Best)</h3>
+                  <span class="stat-highlight green-stat">59.28% mAP@0.50 (+17.09%)</span> • 3.24M Params • 2.29 GFLOPs
+                </div>
+              </div>
+              <div class="compare-canvas-box" id="box-compare-b">
+                <div class="image-stage-inner">
+                  <img id="img-compare-b" class="compare-img" alt="DetectLite V4 Prediction">
+                  <canvas id="canvas-compare-b" class="compare-canvas"></canvas>
+                </div>
+              </div>
+              <div class="compare-stats" id="stats-compare-b">
+                <span>Detections: <strong id="cnt-compare-b">--</strong></span>
+                <span>Avg Confidence: <strong id="conf-compare-b">--</strong></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Comparison Metrics Table -->
+          <div class="comparison-summary-card glass-panel">
+            <h3>Quantitative Architectural Differential</h3>
+            <table class="benchmark-table">
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <th>mAP@0.50</th>
+                  <th>mAP@0.50:0.90</th>
+                  <th>mAP@0.50:0.95</th>
+                  <th>Parameters</th>
+                  <th>FLOPs (320px)</th>
+                  <th>MPS Latency</th>
+                  <th>Edge Readiness</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>MobileViT Baseline</strong></td>
+                  <td>42.19%</td>
+                  <td>24.50%</td>
+                  <td>21.53%</td>
+                  <td>3.211M</td>
+                  <td>0.880G</td>
+                  <td>9.2 ms</td>
+                  <td><span class="badge-tag red">Baseline</span></td>
+                </tr>
+                <tr class="highlight-row">
+                  <td><strong>DetectLite V4 Best</strong></td>
+                  <td><strong class="accent-green">59.28%</strong></td>
+                  <td><strong>40.99%</strong></td>
+                  <td><strong>37.91%</strong></td>
+                  <td>3.239M</td>
+                  <td>4.634G</td>
+                  <td>9.4 ms</td>
+                  <td><span class="badge-tag green">Verified Best (+17.09%)</span></td>
+                </tr>
+                <tr>
+                  <td><strong>DetectLite P2-BiFPN</strong></td>
+                  <td><em class="accent-cyan">68–72% (Target)</em></td>
+                  <td>—</td>
+                  <td>—</td>
+                  <td><strong class="accent-cyan">2.094M (-35%)</strong></td>
+                  <td><strong class="accent-cyan">3.879G (-16%)</strong></td>
+                  <td>7.8 ms</td>
+                  <td><span class="badge-tag cyan">Candidate 5 Ready</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= SECTION 3: RESEARCH MATRIX ================= -->
+      <section id="section-benchmark" class="tab-section">
+        <div class="benchmark-container">
+          <div class="glass-panel info-banner">
+            <h2>DetectLite Research Optimization Matrix</h2>
+            <p>Target: <strong>75.0% – 80.0% mAP@0.50</strong> on Pascal VOC2012 fixed held-out validation protocol under <strong>$\le 5.0\text{M}$ parameters and $\le 5.0\text{ GFLOPs}$</strong>.</p>
+          </div>
+
+          <!-- Per Class AP Breakdown Table -->
+          <div class="glass-panel">
+            <h3 class="section-title">Pascal VOC2012 Val Per-Class AP@0.50 Breakdown (All 20 Classes)</h3>
+            <div class="table-responsive">
+              <table class="benchmark-table" id="table-per-class">
+                <thead>
+                  <tr>
+                    <th>Class</th>
+                    <th>Baseline-v1</th>
+                    <th>V4 Best EMA</th>
+                    <th>Delta ($\Delta$)</th>
+                    <th>Zero-Shot 320px</th>
+                    <th>Bottleneck Diagnosis</th>
+                  </tr>
+                </thead>
+                <tbody id="per-class-tbody">
+                  <!-- Populated dynamically from app.js -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Progressive Milestones Cards -->
+          <div class="milestones-grid">
+            <div class="milestone-card glass-panel completed">
+              <div class="milestone-badge">Step 1 • Completed</div>
+              <h4>FCOS Assignment & EMA</h4>
+              <p>Dense anchor-free regression, pure GIoU loss, VOC07+12 training, and Model EMA.</p>
+              <div class="milestone-metric">59.28% mAP@0.50</div>
+            </div>
+            <div class="milestone-card glass-panel in-progress">
+              <div class="milestone-badge">Step 2 • In Progress</div>
+              <h4>Clean 320×320 Training</h4>
+              <p>Fixed resolution clamp bug, full multi-resolution evaluation, V4 recipe at 320px.</p>
+              <div class="milestone-metric">Target: 62%–64% mAP</div>
+            </div>
+            <div class="milestone-card glass-panel pending">
+              <div class="milestone-badge">Step 3 • Code Ready</div>
+              <h4>$P_2$-BiFPN & Shared Head</h4>
+              <p>Connects stride-4 $f_2$ feature (48ch) for small objects (`bottle`, `chair`) + BiFPN neck.</p>
+              <div class="milestone-metric">Target: 68%–72% mAP</div>
+            </div>
+            <div class="milestone-card glass-panel pending">
+              <div class="milestone-badge">Step 4 • Profiling Done</div>
+              <h4>MobileNetV4 + 384px Multi-Scale</h4>
+              <p>Ultra-lightweight 1.26M backbone, 0.75 GFLOPs, multi-scale training up to 384px.</p>
+              <div class="milestone-metric">Target: 75%–80% mAP</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
