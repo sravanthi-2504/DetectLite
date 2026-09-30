@@ -164,15 +164,32 @@ def run_inference(image: Image.Image, model_id="v4_best", score_threshold=0.25, 
     # Sort by confidence descending
     raw_detections.sort(key=lambda d: d["score"], reverse=True)
 
-    # Cross-class duplicate suppression:
-    # If two boxes strongly overlap (IoU > 0.55 or IoM > 0.75) across different classes (e.g. chair vs sofa),
-    # suppress the lower-scoring duplicate.
+    # Targeted cross-class duplicate suppression:
+    # Only suppress when two predictions represent a semantic ambiguity of the EXACT SAME object:
+    # 1. Known mutually-confusable categories (e.g. chair vs sofa, dog vs cat, cow vs horse/sheep, car vs bus)
+    #    with strong overlap (IoU > 0.60).
+    # 2. General near-duplicate boxes of any classes where IoU is almost identical (IoU > 0.85).
+    # Note: We NEVER use IoM (intersection-over-minimum) containment suppression because real objects
+    # co-occur inside/on top of each other (e.g. person on bicycle, person on motorbike, dog on sofa, bottle on table).
+    CONFUSABLE_PAIRS = {
+        frozenset(["chair", "sofa"]),
+        frozenset(["dog", "cat"]),
+        frozenset(["cow", "horse"]),
+        frozenset(["cow", "sheep"]),
+        frozenset(["horse", "sheep"]),
+        frozenset(["car", "bus"]),
+        frozenset(["bus", "train"]),
+    }
+
     detections = []
     for det in raw_detections:
         is_dup = False
         b1 = det["box"]
+        cls1 = det["class"]
         for kept in detections:
             b2 = kept["box"]
+            cls2 = kept["class"]
+
             xx1 = max(b1[0], b2[0])
             yy1 = max(b1[1], b2[1])
             xx2 = min(b1[2], b2[2])
@@ -180,9 +197,9 @@ def run_inference(image: Image.Image, model_id="v4_best", score_threshold=0.25, 
             inter = max(0.0, xx2 - xx1) * max(0.0, yy2 - yy1)
             union = det["area"] + kept["area"] - inter
             iou = inter / max(union, 1e-6)
-            min_area = min(det["area"], kept["area"])
-            iom = inter / max(min_area, 1e-6)
-            if iou > 0.55 or iom > 0.75:
+
+            pair = frozenset([cls1, cls2])
+            if (pair in CONFUSABLE_PAIRS and iou > 0.60) or (iou > 0.85):
                 is_dup = True
                 break
         if not is_dup:
@@ -240,7 +257,7 @@ class DetectLiteRequestHandler(SimpleHTTPRequestHandler):
     def handle_detect(self, req_json):
         try:
             model_id = req_json.get("model_id", "v4_best")
-            score_threshold = float(req_json.get("score_threshold", 0.30))
+            score_threshold = float(req_json.get("score_threshold", 0.22))
             nms_iou = float(req_json.get("nms_iou", 0.45))
             default_res = 224 if model_id in ("v4_best", "baseline") else 320
             image_size = int(req_json.get("image_size", default_res))
@@ -274,7 +291,7 @@ class DetectLiteRequestHandler(SimpleHTTPRequestHandler):
 
     def handle_compare(self, req_json):
         try:
-            score_threshold = float(req_json.get("score_threshold", 0.30))
+            score_threshold = float(req_json.get("score_threshold", 0.22))
             nms_iou = float(req_json.get("nms_iou", 0.45))
             image_size = int(req_json.get("image_size", 224))
 
