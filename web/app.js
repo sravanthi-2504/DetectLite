@@ -437,6 +437,10 @@ function setupCanvasInteraction() {
 // Control Sliders
 function onConfidenceChange(val) {
   document.getElementById("val-confidence").textContent = parseFloat(val).toFixed(2);
+  const btnClean = document.getElementById("preset-clean");
+  const btnAll = document.getElementById("preset-all");
+  if (btnClean) btnClean.classList.toggle("active", Math.abs(parseFloat(val) - 0.26) < 0.02);
+  if (btnAll) btnAll.classList.toggle("active", Math.abs(parseFloat(val) - 0.15) < 0.02);
   triggerDetection();
 }
 
@@ -447,6 +451,30 @@ function onNMSChange(val) {
 
 function onResolutionChange(val) {
   document.getElementById("val-resolution").textContent = `${val}×${val}`;
+  triggerDetection();
+}
+
+function applyPreset(mode) {
+  const confSlider = document.getElementById("slider-confidence");
+  const resSelect = document.getElementById("select-resolution");
+  const btnClean = document.getElementById("preset-clean");
+  const btnAll = document.getElementById("preset-all");
+
+  if (mode === "standard") {
+    confSlider.value = 0.26;
+    document.getElementById("val-confidence").textContent = "0.26";
+    resSelect.value = "224";
+    document.getElementById("val-resolution").textContent = "224×224";
+    if (btnClean) btnClean.classList.add("active");
+    if (btnAll) btnAll.classList.remove("active");
+  } else if (mode === "all") {
+    confSlider.value = 0.15;
+    document.getElementById("val-confidence").textContent = "0.15";
+    resSelect.value = "320";
+    document.getElementById("val-resolution").textContent = "320×320";
+    if (btnAll) btnAll.classList.add("active");
+    if (btnClean) btnClean.classList.remove("active");
+  }
   triggerDetection();
 }
 
